@@ -1,0 +1,24 @@
+# PDF Processing
+mineru==4.2.3
+PyMuPDF==2.2.0
+pdfplumber==0.11.11
+
+# Text Processing
+beautifulsoup4==4.15.0
+tiktoken==0.14.0
+
+# Embeddings
+torch==2.15.0
+sentence-transformers==6.3.0
+
+# Vector Database
+qdrant-client==1.20.0
+
+# LLM Provider
+ollama==0.6.3
+
+# MCP Server
+mcp==1.30.0
+
+# Configuration
+python-dotenv==1.2.4
