@@ -130,8 +130,6 @@ class ToolCallingAgent:
             )
 
             tool_calls = response.tool_calls or []
-            print("MODEL RESPONSE:", response)
-            print("TOOL CALLS:", tool_calls)
 
             # Model returned a final answer.
             if not tool_calls:
