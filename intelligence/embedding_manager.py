@@ -27,7 +27,8 @@ class EmbeddingManager:
 
         self.model = SentenceTransformer(
             model_name,
-            device=self.device
+            device=self.device,
+            local_files_only=True
         )
 
         self.dimension = (

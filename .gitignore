@@ -20,4 +20,4 @@ data/processed/
 data/vector_db/
 
 # Raw PDF Documents
-data/raw/
+update.md
