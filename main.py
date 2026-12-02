@@ -173,7 +173,7 @@ class PDFPipeline:
 
         return {
             "chunker": {
-                "version": "1",
+                "version": "2",
                 "chunk_size": CHUNK_SIZE,
                 "chunk_overlap": CHUNK_OVERLAP
             },

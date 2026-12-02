@@ -17,8 +17,6 @@ class ContentChunker:
     ):
 
         self.chunk_size = chunk_size
-
-        # Overlap is disabled to avoid duplicated content.
         self.chunk_overlap = 0
 
         self.encoder = tiktoken.get_encoding(encoding_name)
@@ -35,6 +33,14 @@ class ContentChunker:
 
         self.duplicate_chunks = []
 
+        # Repeated page information that should not
+        # enter the knowledge base.
+        self.ignored_patterns = [
+            r"Dr\.\s*Saeed\s+Talebi",
+            r"Course\s*1153133",
+            r"October\s+\d{1,2},\s+\d{4}"
+        ]
+
     # --------------------------------------------------
     # TEXT CLEANING
     # --------------------------------------------------
@@ -48,6 +54,26 @@ class ContentChunker:
         text = re.sub(r"\s+", " ", text)
 
         return text.strip()
+
+    # --------------------------------------------------
+    # IGNORE REPEATED PAGE INFORMATION
+    # --------------------------------------------------
+
+    def is_ignored_block(self, text):
+
+        if not text:
+            return True
+
+        for pattern in self.ignored_patterns:
+
+            if re.search(
+                pattern,
+                text,
+                re.IGNORECASE
+            ):
+                return True
+
+        return False
 
     # --------------------------------------------------
     # TOKEN COUNT
@@ -122,7 +148,7 @@ class ContentChunker:
     def split_long_text(self, text):
 
         sentences = re.split(
-            r"(?<=[.!?])\s+",
+            r"(?<=[.!?؟])\s+",
             text
         )
 
@@ -151,7 +177,6 @@ class ContentChunker:
 
                 current_piece = ""
 
-                # A single sentence may exceed the token limit.
                 if self.count_tokens(sentence) > self.chunk_size:
 
                     words = sentence.split()
@@ -163,10 +188,7 @@ class ContentChunker:
                             f"{word_buffer} {word}".strip()
                         )
 
-                        if (
-                            self.count_tokens(candidate)
-                            > self.chunk_size
-                        ):
+                        if self.count_tokens(candidate) > self.chunk_size:
 
                             if word_buffer:
                                 pieces.append(word_buffer)
@@ -199,7 +221,6 @@ class ContentChunker:
         if not text:
             return
 
-        # Split oversized paragraphs.
         if self.count_tokens(text) > self.chunk_size:
 
             self.flush_text()
@@ -341,6 +362,38 @@ class ContentChunker:
                 block_type
             )
 
+                # ----------------------------------------------
+        # PAGE FOOTNOTES
+        # ----------------------------------------------
+
+        elif block_type == "page_footnote":
+
+            if not content:
+                return
+
+            if self.is_ignored_block(content):
+                return
+
+            # Ignore short diagram labels and isolated figure annotations.
+            # Ignore isolated diagram labels without sentence structure.
+            # Count meaningful words, excluding mathematical symbols and short labels.
+            meaningful_words = re.findall(
+                r"[A-Za-zآ-ی]{3,}",
+                content
+            )
+
+            if len(meaningful_words) < 6:
+                return
+
+            self.flush_text()
+
+            self.add_text(
+                content,
+                page,
+                block_type
+            )
+
+            self.flush_text()
         # ----------------------------------------------
         # HEADINGS
         # ----------------------------------------------
@@ -357,8 +410,6 @@ class ContentChunker:
 
             if block_type == "doc_title":
 
-                # Avoid resetting the section when a
-                # repeated document title appears.
                 if not self.current_section:
 
                     self.current_section = [content]

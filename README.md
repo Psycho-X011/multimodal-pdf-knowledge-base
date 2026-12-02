@@ -1,8 +1,8 @@
 # Multimodal PDF Knowledge Base
 
-A local PDF processing and Retrieval-Augmented Generation (RAG) system with MCP integration.
+A local PDF processing, semantic search, and Retrieval-Augmented Generation (RAG) system with Model Context Protocol (MCP) integration.
 
-The system automatically processes PDF documents, extracts structured content, generates semantic embeddings, stores them in a local Qdrant database, and provides document search and question-answering capabilities.
+The system automatically discovers PDF documents, extracts and analyzes their content, generates semantic embeddings, stores them in a persistent Qdrant vector database, and provides document search and question-answering capabilities through an MCP-enabled AI agent.
 
 ## Features
 
@@ -12,15 +12,18 @@ The system automatically processes PDF documents, extracts structured content, g
 - Structured content analysis using Ollama.
 - Content-based document chunking.
 - Semantic embeddings using BGE-M3.
-- Local vector storage using Qdrant.
-- Semantic document search.
+- Local persistent vector storage using Qdrant.
+- Semantic document retrieval.
 - Retrieval-Augmented Generation (RAG).
-- MCP server integration.
+- MCP server with document-related tools.
+- MCP client and tool-calling AI agent.
 - Configurable LLM providers for MCP question answering.
 - Incremental processing to avoid unnecessary reprocessing.
-- Processing error reports and pipeline statistics.
+- Processing manifests, error reports, and pipeline statistics.
 
 ## Architecture
+
+### 1. PDF Processing Pipeline
 
 ```text
 PDF Documents
@@ -43,10 +46,10 @@ Content Extraction
      +------ Charts
      |
      v
-Content Analysis
+Content Analysis (Ollama)
      |
      v
-Structured JSON
+Structured Content
      |
      v
 Content-Based Chunking
@@ -56,34 +59,60 @@ BGE-M3 Embeddings
      |
      v
 Qdrant Vector Database
+```
+
+### 2. MCP and Question Answering
+
+```text
+User Question
      |
      v
-Retriever
+MCP AI Agent
      |
      v
-Context Builder
+MCP LLM Provider
      |
      v
-LLM Provider
+Tool Selection
      |
      v
-Answer
+MCP Client
+     |
+     v
+MCP Server
+     |
+     +------ list_documents
+     +------ get_document_info
+     +------ search_documents
+     +------ ask_pdf
+     |
+     v
+RAG Pipeline
+     |
+     v
+Qdrant Retrieval
+     |
+     v
+Context Building
+     |
+     v
+MCP Answer Generation
+     |
+     v
+Final Answer with Sources
 ```
 
 ## Requirements
 
 - Python 3.13
 - Ollama
-- A compatible local Ollama model
-- Hugging Face account/token if required by model downloads
+- Compatible Ollama models
+- Hugging Face account/token when required for model access
+- Sufficient disk space for PDF processing, models, and vector storage
 
 ## Installation
 
-### 1. Clone or copy the project
-
-Open a terminal in the project directory.
-
-### 2. Create a virtual environment
+### 1. Create a Virtual Environment
 
 ```bash
 python3 -m venv .venv
@@ -95,16 +124,16 @@ Activate it:
 source .venv/bin/activate
 ```
 
-### 3. Install dependencies
+### 2. Install Dependencies
 
 ```bash
-pip install --upgrade pip
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 4. Configure environment variables
+### 3. Configure Environment Variables
 
-Copy the example configuration:
+Create your local configuration:
 
 ```bash
 cp .env.example .env
@@ -112,23 +141,31 @@ cp .env.example .env
 
 Edit `.env` and configure the required values.
 
-### 5. Configure Ollama
+Never commit `.env` or expose API keys.
 
-Install and start Ollama.
+### 4. Configure Ollama
 
-Download the configured model:
+Install Ollama and make sure it is running.
+
+For PDF analysis, download the configured vision-language model:
 
 ```bash
 ollama pull qwen2.5vl:7b
 ```
 
-Make sure Ollama is running and the model is available:
+For MCP question answering, download the configured model. For example:
+
+```bash
+ollama pull qwen3:8b
+```
+
+Verify installed models:
 
 ```bash
 ollama list
 ```
 
-### 6. Add PDF documents
+### 5. Add PDF Documents
 
 Place PDF files inside:
 
@@ -140,7 +177,7 @@ The pipeline automatically discovers PDF files in this directory.
 
 ## Environment Configuration
 
-The project separates PDF analysis configuration from MCP question-answering configuration.
+PDF analysis and MCP question answering use separate LLM configurations.
 
 ### PDF Analysis
 
@@ -150,19 +187,19 @@ ANALYSIS_OLLAMA_MODEL=qwen2.5vl:7b
 ANALYSIS_OLLAMA_HOST=http://localhost:11434
 ```
 
-Ollama is used during document analysis and processing.
+Ollama is used during PDF processing and content analysis.
 
-### MCP Server
+### MCP Question Answering
 
 ```env
 MCP_LLM_PROVIDER=ollama
-MCP_OLLAMA_MODEL=qwen2.5vl:7b
+MCP_OLLAMA_MODEL=qwen3:8b
 MCP_OLLAMA_HOST=http://localhost:11434
 ```
 
-The MCP server uses its independently configured LLM provider.
+The MCP agent and RAG question-answering layer use the configured MCP provider.
 
-### Company LLM
+### Company LLM Configuration
 
 ```env
 COMPANY_LLM_BASE_URL=
@@ -170,9 +207,19 @@ COMPANY_LLM_MODEL=
 COMPANY_LLM_API_KEY=
 ```
 
-Company LLM integration is reserved for the MCP question-answering layer. A compatible provider implementation and the company's API specifications are required before this option can be enabled.
+Company LLM integration is reserved for MCP question answering.
 
-**Never commit `.env` or expose API keys.**
+A compatible provider implementation and the company's API specifications are required before enabling this option.
+
+When the company provider is implemented, the intended configuration is:
+
+```env
+MCP_LLM_PROVIDER=company
+```
+
+PDF analysis remains independently configured to use Ollama.
+
+**Important:** Filling in the company environment variables alone does not implement or activate the company integration.
 
 ## Usage
 
@@ -187,14 +234,17 @@ python main.py
 The pipeline will:
 
 1. Scan `data/raw/`.
-2. Process discovered PDF documents.
-3. Extract and analyze document content.
-4. Generate structured chunks.
-5. Create embeddings.
-6. Store vectors in Qdrant.
-7. Generate processing statistics and error reports.
+2. Discover PDF documents.
+3. Extract document content using MinerU.
+4. Analyze extracted content.
+5. Generate structured chunks.
+6. Generate BGE-M3 embeddings.
+7. Store vectors in Qdrant.
+8. Generate processing statistics and error reports.
 
-### 2. Ask Questions from the Terminal
+Unchanged documents can be skipped using processing manifests and configuration checks.
+
+### 2. Start the Interactive AI Agent
 
 Run:
 
@@ -202,7 +252,7 @@ Run:
 python ask_pdf.py
 ```
 
-Enter a question and receive an answer with its retrieved sources.
+The agent connects to the MCP server and uses its available tools to answer questions about indexed PDF documents.
 
 Type:
 
@@ -212,7 +262,7 @@ exit
 
 to stop the application.
 
-### 3. Start the MCP Server
+### 3. Start the MCP Server Independently
 
 Run from the project root:
 
@@ -220,18 +270,18 @@ Run from the project root:
 python -m mcp_server.server
 ```
 
-The server uses the STDIO transport and is intended to be launched by an MCP-compatible client.
+The server uses STDIO transport and is designed to be launched by an MCP-compatible client.
 
 ## MCP Tools
 
-The MCP server exposes the following tools:
-
 | Tool | Description |
 |---|---|
-| `ask_pdf` | Ask questions about indexed PDF documents. |
-| `search_documents` | Search document chunks using semantic similarity. |
-| `list_documents` | List available processed documents. |
-| `get_document_info` | Retrieve document metadata and chunk statistics. |
+| `ask_pdf` | Answer questions using retrieved PDF content. |
+| `search_documents` | Search indexed document chunks using semantic similarity. |
+| `list_documents` | List documents indexed in Qdrant. |
+| `get_document_info` | Retrieve local document information and chunk statistics. |
+
+Note: `list_documents` reads indexed document names from Qdrant. `get_document_info` requires the corresponding processed document data to be available locally.
 
 ## Project Structure
 
@@ -248,7 +298,8 @@ LLM PROJECT/
 ├── intelligence/
 │   ├── embedding_manager.py
 │   ├── table_analyzer.py
-│   └── chart_analyzer.py
+│   ├── chart_analyzer.py
+│   └── image_analyzer.py
 │
 ├── llm/
 │   ├── rag_pipeline.py
@@ -258,7 +309,9 @@ LLM PROJECT/
 │   └── prompt_builder.py
 │
 ├── mcp_server/
-│   └── server.py
+│   ├── server.py
+│   ├── client.py
+│   └── agent.py
 │
 ├── preprocessing/
 │   ├── pdf_processor.py
@@ -282,18 +335,41 @@ LLM PROJECT/
 
 ## Storage
 
-- Original PDF files: `data/raw/`
-- Processed documents: `data/processed/`
-- Vector database: `data/vector_db/`
-- Pipeline error report: `data/processed/pipeline_errors.json`
+| Data | Location |
+|---|---|
+| Original PDF files | `data/raw/` |
+| Processed documents | `data/processed/pdf/` |
+| Qdrant database | `data/vector_db/` |
+| Processing error report | `data/processed/pipeline_errors.json` |
 
-The vector database uses local persistent storage. A separate Qdrant server is not required for the current configuration.
+Qdrant uses local persistent storage. A separate Qdrant server is not required for the current configuration.
 
-## Notes
+## Testing
 
-- PDF processing and MCP question answering have separate LLM configurations.
+Run the MCP client integration tests:
+
+```bash
+python tests/test_mcp_client.py
+```
+
+Check Python syntax:
+
+```bash
+python -m compileall -q main.py ask_pdf.py extraction intelligence llm mcp_server preprocessing processing vector_store tests
+```
+
+Check dependency consistency:
+
+```bash
+python -m pip check
+```
+
+## Important Notes
+
+- PDF analysis and MCP question answering have independent LLM configurations.
+- Ollama is used for PDF analysis.
 - BGE-M3 embeddings are independent of the answer-generation LLM.
 - Changing the MCP answer-generation provider does not require regenerating embeddings.
-- Existing processed documents can be skipped when their source files and processing configuration have not changed.
-- The Company LLM provider still requires implementation based on the company's API specifications.
-- Do not place confidential company documents in public repositories.
+- The current vector database uses local persistent storage.
+- The Company LLM provider requires implementation based on the company's API specifications.
+- Do not commit API keys, confidential documents, local databases, or private environment files.

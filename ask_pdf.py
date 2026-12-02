@@ -1,43 +1,52 @@
-from llm.rag_pipeline import RAGPipeline
+import asyncio
+
+from mcp_server.agent import ToolCallingAgent
 
 
-def main():
+async def main():
 
-    rag = RAGPipeline(top_k=5)
-
-    print("\nPDF Question Answering System")
-    print("Type 'exit' to quit.")
+    agent = ToolCallingAgent()
 
     try:
 
+        await agent.start()
+
+        print("\n" + "=" * 60)
+        print("PDF KNOWLEDGE BASE - MCP AGENT")
+        print("=" * 60)
+
+        print("\nAsk questions about your PDF documents.")
+        print("Type 'exit' to quit.")
+
         while True:
 
-            question = input("\nYour question: ").strip()
+            question = input("\nYou: ").strip()
 
-            if question.lower() == "exit":
+            if question.lower() in ["exit", "quit"]:
                 break
+
+            if not question:
+                continue
 
             try:
 
-                result = rag.ask(question)
+                answer = await agent.ask(question)
 
                 print("\n" + "=" * 60)
                 print("ANSWER")
                 print("=" * 60)
 
-                print(result["answer"])
-
-                print("\nSOURCES")
-
-                for source in result["sources"]:
-                    print(source)
+                print(answer)
 
             except Exception as error:
-                print(f"Error: {error}")
+
+                print(f"\nError: {error}")
 
     finally:
-        rag.close()
+
+        await agent.close()
 
 
 if __name__ == "__main__":
-    main()
+
+    asyncio.run(main())

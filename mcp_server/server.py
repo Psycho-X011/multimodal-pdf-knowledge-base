@@ -124,31 +124,46 @@ def search_documents(query: str, limit: int = 5) -> str:
 @mcp.tool()
 def list_documents() -> str:
     """
-    List PDF documents available in the processed directory.
+    List all PDF documents indexed in Qdrant.
     """
 
-    if not PROCESSED_DIR.exists():
-        return "No processed PDF directory found."
+    try:
+        rag = get_rag()
 
-    documents = []
+        documents = set()
+        offset = None
 
-    for document_dir in PROCESSED_DIR.iterdir():
+        while True:
+            points, offset = rag.qdrant.client.scroll(
+                collection_name=rag.qdrant.collection_name,
+                limit=100,
+                offset=offset,
+                with_payload=["metadata"],
+                with_vectors=False
+            )
 
-        if not document_dir.is_dir():
-            continue
+            for point in points:
+                payload = point.payload or {}
+                metadata = payload.get("metadata") or {}
 
-        chunks_file = document_dir / "chunks.json"
+                document_name = metadata.get("document")
 
-        if chunks_file.exists():
-            documents.append(document_dir.name)
+                if document_name:
+                    documents.add(document_name)
 
-    return json.dumps(
-        sorted(documents),
-        ensure_ascii=False,
-        indent=2
-    )
+            if offset is None:
+                break
 
+        return json.dumps(
+            sorted(documents),
+            ensure_ascii=False,
+            indent=2
+        )
 
+    except Exception as error:
+        return f"Error listing documents: {error}"
+
+    
 @mcp.tool()
 def get_document_info(document_name: str) -> str:
     """

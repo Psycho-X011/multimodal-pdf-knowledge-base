@@ -10,6 +10,7 @@ class OllamaProvider(BaseLLMProvider):
         model="qwen2.5vl:7b",
         host=None
     ):
+
         self.model = model
 
         if host:
@@ -29,7 +30,27 @@ class OllamaProvider(BaseLLMProvider):
             ]
         )
 
-        return response["message"]["content"]
+        return response.message.content or ""
+
+    def chat_with_tools(
+        self,
+        messages: list,
+        tools: list
+    ):
+        """
+        Send a conversation and available tools to Ollama.
+
+        Returns the assistant message, which may contain
+        tool calls or a normal text response.
+        """
+
+        response = self.client.chat(
+            model=self.model,
+            messages=messages,
+            tools=tools
+        )
+
+        return response.message
 
     def close(self):
         pass
