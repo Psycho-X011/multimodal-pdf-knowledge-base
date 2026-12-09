@@ -662,6 +662,9 @@ Release candidate verified همان [data/staging_v23_index](./data/staging_v23_
 - `git-filter-repo` روی history منتشرشده اجرا شد و مسیرهای `data/`، `.models/`، `.env`، PDF، SQLite، وزن مدل، embedding و `update.md` از refs انتشار حذف شدند.
 - ممیزی قبل از انتشار در clone پاک‌شده: `git fsck --full --no-reflogs` بدون خروجی مشکوک، `git rev-list --objects --all` بدون artefact حساس، الگوهای secret در source بدون مورد واقعی، و `git diff --cached --check` موفق.
 - `bash -n start.sh` موفق و smoke واقعی لانچر با production paths و chat store جدا موفق بود: HTTP `200` و عناصر Chat، Dashboard، New chat، Delete chat و Clear all chat history قابل مشاهده بودند؛ production database در این تست بازسازی یا reindex نشد.
-- وضعیت GitHub و release tag بعد از push و validation نهایی در همین بخش ثبت می‌شود.
+- push امن با `--force-with-lease=refs/heads/main:a8086ca08f31dbe3b67db222f5a93e4aea86b64d` انجام شد و remote `main` روی commit release قرار گرفت.
+- بررسی remote tree پس از push: `142` فایل source/docs/test/config، بدون مسیر data، PDF، SQLite، model weight، embedding، `.env` یا `update.md`.
+- probe مستقیم commitهای قدیمی شناخته‌شدهٔ حاوی private database در GitHub برای `124e09c9…` و `4902442` پاسخ `404` داد. این probe جایگزین بررسی owner برای cache، PR reference یا fork نیست.
+- tag و release عمومی `v1.0.0-beta` فقط پس از تکمیل همین ممیزی و تست‌ها ایجاد می‌شود.
 - GitHub API برای بررسی PR/fork در محیط فعلی پاسخ `404` داد؛ بنابراین نبود PR/fork به‌طور قطعی قابل اثبات نیست. پس از انتشار، بررسی دستی owner و در صورت باقی‌ماندن objectهای قدیمی، درخواست GitHub Support برای purge cached refs لازم است.
 - هیچ credential واقعی در source انتشار پیدا نشد؛ اگر database یا PDF قدیمی حاوی secret بوده است، rotation آن secretها همچنان توصیه می‌شود.
