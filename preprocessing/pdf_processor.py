@@ -8,6 +8,7 @@ import json
 import shutil
 import stat
 import subprocess
+import sys
 import uuid
 
 from processing.table_processor import TableProcessor
@@ -32,6 +33,10 @@ class PDFProcessor:
         self.timeout = timeout
 
         self.mineru_command = shutil.which("mineru-kit")
+        if self.mineru_command is None:
+            local_command = Path(sys.executable).with_name("mineru-kit")
+            if local_command.is_file():
+                self.mineru_command = str(local_command)
 
         if not self.mineru_command:
             raise RuntimeError(
@@ -254,7 +259,17 @@ class PDFProcessor:
     # Run MinerU
     # ---------------------------------
 
-    def run_mineru(self, pdf_path, zip_path):
+    @staticmethod
+    def format_page_range(page_range):
+        """Format a one-based inclusive page range for MinerU's CLI."""
+
+        if page_range is None:
+            return "all"
+        if len(page_range) != 2 or page_range[0] < 1 or page_range[1] < page_range[0]:
+            raise ValueError("page_range must be a one-based inclusive (start, end) tuple")
+        return f"{page_range[0]}-{page_range[1]}"
+
+    def run_mineru(self, pdf_path, zip_path, *, page_range=None):
 
         command = [
             self.mineru_command,
@@ -267,8 +282,10 @@ class PDFProcessor:
             "--tier",
             self.tier,
             "--ocr-mode",
-            "auto"
+            "auto",
         ]
+        if page_range is not None:
+            command.extend(["--pages", self.format_page_range(page_range)])
 
         print("\nRunning MinerU...")
         print(f"Tier: {self.tier}")
@@ -295,6 +312,36 @@ class PDFProcessor:
             )
 
         return result
+
+    def extract_mineru(self, pdf_path, output_dir, *, page_range=None):
+        """Run MinerU into an explicitly supplied directory.
+
+        This is the adapter-facing path.  The normal ``process`` path below
+        retains its existing production output and caching behavior.
+        """
+
+        pdf_path = Path(pdf_path).resolve()
+        output_dir = Path(output_dir).resolve()
+
+        if not pdf_path.is_file():
+            raise FileNotFoundError(pdf_path)
+        if output_dir.exists() and any(output_dir.iterdir()):
+            raise FileExistsError(f"MinerU adapter output is not empty: {output_dir}")
+
+        with TemporaryDirectory(prefix="mineru_adapter_") as temp_dir:
+            temp_dir = Path(temp_dir)
+            zip_path = temp_dir / "result.zip"
+            extracted_dir = temp_dir / "extracted"
+            extracted_dir.mkdir()
+
+            self.run_mineru(pdf_path, zip_path, page_range=page_range)
+            self.extract_zip(zip_path, extracted_dir)
+            document_root = self.find_document_root(extracted_dir)
+
+            output_dir.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(document_root, output_dir, dirs_exist_ok=True)
+
+        return output_dir
 
     # ---------------------------------
     # Install results

@@ -2,6 +2,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import json
+import os
 import traceback
 from pathlib import Path
 from datetime import datetime, timezone
@@ -11,6 +12,11 @@ from preprocessing.pdf_processor import PDFProcessor
 from processing.chunker import ContentChunker
 from intelligence.embedding_manager import EmbeddingManager
 from vector_store.qdrant_manager import QdrantManager
+from vector_store.index_integrity import (
+    build_pipeline_config,
+    build_pipeline_manifest,
+    validate_artifacts,
+)
 
 
 # ======================================================
@@ -20,8 +26,12 @@ from vector_store.qdrant_manager import QdrantManager
 PROJECT_ROOT = Path(__file__).resolve().parent
 
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
-PROCESSED_DIR = PROJECT_ROOT / "data" / "processed" / "pdf"
-VECTOR_DB_DIR = PROJECT_ROOT / "data" / "vector_db"
+PROCESSED_DIR = Path(os.getenv(
+    "RAG_PROCESSED_DIR", str(PROJECT_ROOT / "data" / "processed" / "pdf")
+)).resolve()
+VECTOR_DB_DIR = Path(os.getenv(
+    "RAG_VECTOR_DB_PATH", str(PROJECT_ROOT / "data" / "vector_db")
+)).resolve()
 
 ERROR_REPORT_FILE = PROJECT_ROOT / "data" / "processed" / "pipeline_errors.json"
 
@@ -32,7 +42,7 @@ BATCH_SIZE = 16
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 0
 
-COLLECTION_NAME = "pdf_knowledge_base"
+COLLECTION_NAME = os.getenv("RAG_COLLECTION_NAME", "pdf_knowledge_base")
 
 
 # ======================================================
@@ -173,18 +183,13 @@ class PDFPipeline:
 
     @staticmethod
     def get_pipeline_config():
-
-        return {
-            "chunker": {
-                "version": "2",
-                "chunk_size": CHUNK_SIZE,
-                "chunk_overlap": CHUNK_OVERLAP
-            },
-            "embedding": {
-                "model": EMBEDDING_MODEL,
-                "dimension": EMBEDDING_DIMENSION
-            }
-        }
+        return build_pipeline_config(
+            chunker_version="3-formula-stable-id",
+            chunk_size=CHUNK_SIZE,
+            chunk_overlap=CHUNK_OVERLAP,
+            embedding_model=EMBEDDING_MODEL,
+            embedding_dimension=EMBEDDING_DIMENSION,
+        )
 
     def load_pipeline_manifest(self, path):
 
@@ -393,7 +398,7 @@ class PDFPipeline:
                 "Embedding dimension mismatch."
             )
 
-        # Validate chunk IDs and vectors.
+        # Validate chunk IDs and vectors before any Qdrant write.
 
         chunk_ids = []
         embeddings = []
@@ -418,17 +423,11 @@ class PDFPipeline:
             chunk_ids.append(chunk_id)
             embeddings.append(embedding)
 
-        if len(set(chunk_ids)) != len(chunk_ids):
-
-            raise ValueError(
-                "Duplicate chunk IDs detected."
-            )
-
-        if len(embedded_chunks) != len(chunks):
-
-            raise ValueError(
-                "Chunk count and embedded chunk count mismatch."
-            )
+        validate_artifacts(
+            chunks=chunks,
+            embedded_chunks=embedded_chunks,
+            expected_dimension=EMBEDDING_DIMENSION,
+        )
 
         self.stats["embedded"] += len(embeddings)
 
@@ -495,20 +494,15 @@ class PDFPipeline:
 
         print("\n[5/5] Saving pipeline manifest...")
 
-        manifest = {
-            "document": document_name,
-            "source_file": pdf_path.name,
-            "source_sha256": source_hash,
-            "config": current_config,
-            "embedding_model": EMBEDDING_MODEL,
-            "embedding_dimension": EMBEDDING_DIMENSION,
-            "chunk_count": len(chunks),
-            "chunk_ids": chunk_ids,
-            "indexed": True,
-            "indexed_at": datetime.now(
-                timezone.utc
-            ).isoformat()
-        }
+        manifest = build_pipeline_manifest(
+            document=document_name,
+            source_file=pdf_path.name,
+            source_sha256=source_hash,
+            config=current_config,
+            embedded_chunks=embedded_chunks,
+            indexed=True,
+            indexed_at=datetime.now(timezone.utc).isoformat(),
+        )
 
         self.save_json(
             pipeline_manifest_file,

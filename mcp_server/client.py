@@ -1,6 +1,7 @@
 from contextlib import AsyncExitStack
 from pathlib import Path
 import sys
+import os
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -24,7 +25,10 @@ class MCPClient:
         server_params = StdioServerParameters(
             command=sys.executable,
             args=["-m", "mcp_server.server"],
-            cwd=str(PROJECT_ROOT)
+            cwd=str(PROJECT_ROOT),
+            # MCP's default environment omits application settings. Inherit
+            # locally so staging/provider settings reach the child process.
+            env=dict(os.environ),
         )
 
         try:

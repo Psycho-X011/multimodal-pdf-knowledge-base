@@ -11,7 +11,9 @@ from llm.rag_pipeline import RAGPipeline
 
 # Project paths
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PROCESSED_DIR = PROJECT_ROOT / "data" / "processed" / "pdf"
+PROCESSED_DIR = Path(os.getenv(
+    "RAG_PROCESSED_DIR", str(PROJECT_ROOT / "data" / "processed" / "pdf")
+)).resolve()
 
 # Ensure relative paths work regardless of where MCP is launched
 os.chdir(PROJECT_ROOT)
@@ -32,9 +34,9 @@ def get_rag():
         # Redirect application logs to stderr.
         with redirect_stdout(sys.stderr):
             rag_pipeline = RAGPipeline(
-    top_k=5,
-    provider_env="MCP_LLM_PROVIDER"
-)
+                top_k=5,
+                provider_env="MCP_LLM_PROVIDER"
+            )
 
     return rag_pipeline
 
@@ -63,7 +65,8 @@ atexit.register(close_rag)
 
 
 @mcp.tool()
-def ask_pdf(question: str) -> str:
+def ask_pdf(question: str, answer_mode: str = "pdf_first",
+            document: str | None = None, profile: str = "balanced") -> str:
     """
     Ask a question about the indexed PDF documents.
     Answers are generated using retrieved document context.
@@ -72,7 +75,15 @@ def ask_pdf(question: str) -> str:
     try:
 
         with redirect_stdout(sys.stderr):
-            result = get_rag().ask(question)
+            # Preserve the original single-argument tool contract as well.
+            options = {}
+            if answer_mode != "pdf_first":
+                options["answer_mode"] = answer_mode
+            if document:
+                options["document"] = document
+            if profile != "balanced":
+                options["profile"] = profile
+            result = get_rag().ask(question, **options)
 
         return json.dumps(
             result,
@@ -80,9 +91,11 @@ def ask_pdf(question: str) -> str:
             indent=2
         )
 
-    except Exception as error:
-
-        return f"Error answering question: {error}"
+    except Exception:
+        # Provider exceptions may contain credentials, URLs or document text.
+        return json.dumps({"error": "Question processing failed; inspect local service configuration.",
+                           "answer": "پاسخ‌گویی با خطا متوقف شد؛ نتیجه‌ای تأیید نشده است.",
+                           "grounding_status": "error", "sources": []}, ensure_ascii=False)
 
 
 @mcp.tool()
@@ -170,13 +183,24 @@ def get_document_info(document_name: str) -> str:
     Get metadata and chunk statistics for a processed PDF document.
     """
 
-    document_dir = (
-        PROCESSED_DIR / document_name
-    ).resolve()
-
-    # Prevent directory traversal
-    if not document_dir.is_relative_to(PROCESSED_DIR.resolve()):
+    requested = Path(document_name)
+    if requested.name != document_name or document_name in {"", ".", ".."}:
         return "Invalid document name."
+
+    processed_root = PROCESSED_DIR.resolve()
+    candidates = [document_name]
+    if requested.suffix.lower() == ".pdf":
+        candidates.append(requested.stem)
+
+    document_dir = None
+    for candidate in candidates:
+        candidate_dir = (PROCESSED_DIR / candidate).resolve()
+        if candidate_dir.is_relative_to(processed_root) and candidate_dir.is_dir():
+            document_dir = candidate_dir
+            break
+
+    if document_dir is None:
+        return f"Document not found: {document_name}"
 
     chunks_file = document_dir / "chunks.json"
 
@@ -203,8 +227,10 @@ def get_document_info(document_name: str) -> str:
                 content_types.get(content_type, 0) + 1
             )
 
+        resolved_document = data.get("document") or document_dir.name
         info = {
-            "document": document_name,
+            "document": resolved_document,
+            "requested_document": document_name,
             "total_chunks": len(chunks),
             "content_types": content_types,
             "metadata": data.get("metadata", {})

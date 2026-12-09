@@ -19,6 +19,27 @@ __pycache__/
 data/raw/
 data/processed/
 data/vector_db/
+data/vector_db_backup_*/
+data/vector_db_rollback_*/
+data/staging*/
+data/benchmarks/
+data/ui*/
+data/backups/
+data/staging_phase03/
+data/staging_v21/
+data/staging_task02/
+data/staging_v23/
+data/staging_v23_analysis/
+data/staging_v21/evaluations/
+data/ui/
+data/monitoring/
+data/backups/
+data/vector_db_backup_phase03_*/
+data/feedback.sqlite3
+data/ml_models/
+.models/
+data/staging_phase03/reports/
+.models/
 
 # Raw PDF Documents
 update.md

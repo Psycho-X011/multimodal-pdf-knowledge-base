@@ -3,6 +3,7 @@ import re
 import hashlib
 
 import tiktoken
+from processing.formula_metadata import build_formula_metadata
 
 from pathlib import Path
 
@@ -30,6 +31,8 @@ class ContentChunker:
 
         self.document_name = None
         self.source = None
+
+        self.formula_index = 0
 
         self.duplicate_chunks = []
 
@@ -89,10 +92,34 @@ class ContentChunker:
     # CHUNK ID
     # --------------------------------------------------
 
-    def generate_chunk_id(self, index, content):
+    def generate_chunk_id(self, index, content, metadata=None, occurrence=0):
+        """Generate a deterministic ID from document content and provenance.
 
-        unique_text = (
-            f"{self.document_name}_{index}_{content}"
+        ``index`` is retained for backwards-compatible callers, but is no
+        longer the primary identity component. This prevents every later
+        chunk from changing ID when an earlier chunk is added. ``occurrence``
+        disambiguates genuinely repeated chunks within the same provenance.
+        """
+
+        metadata = metadata or {}
+        identity = {
+            "document": self.document_name,
+            "content_type": metadata.get("content_type"),
+            "content": content,
+            "page_start": metadata.get("page_start"),
+            "page_end": metadata.get("page_end"),
+            "section_path": metadata.get("section_path", []),
+            "formula": metadata.get("formula"),
+            "image_source": metadata.get("image_source"),
+            "block_index": metadata.get("block_index"),
+            "occurrence": occurrence,
+        }
+
+        unique_text = json.dumps(
+            identity,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":")
         )
 
         return hashlib.sha256(
@@ -301,7 +328,14 @@ class ContentChunker:
     # ADD STRUCTURED CONTENT
     # --------------------------------------------------
 
-    def add_structured_block(self, block, page):
+    def add_structured_block(
+        self,
+        block,
+        page,
+        context_before="",
+        context_after="",
+        block_index=None
+    ):
 
         block_type = block.get(
             "type",
@@ -450,8 +484,78 @@ class ContentChunker:
                     block_type="table",
                     image_source=image_source,
                     captions=captions,
-                    footnotes=footnotes
+                    footnotes=footnotes,
+                    block_index=block_index
                 )
+
+        # ----------------------------------------------
+        # EQUATIONS / FORMULAS
+        # ----------------------------------------------
+
+        elif block_type == "equation":
+
+            self.flush_text()
+
+            # MinerU provides equation blocks with the original LaTeX in
+            # ``content`` and, when available, a rendered image reference.
+            # Do not pass the formula through clean_text: whitespace inside
+            # the source expression is part of the extracted representation.
+            formula = block.get("content")
+
+            if not isinstance(formula, str) or not formula:
+                return
+
+            context_parts = []
+
+            if context_before:
+                context_parts.append(
+                    f"Context before formula:\n{context_before}"
+                )
+
+            context_parts.append(
+                f"Formula (LaTeX):\n{formula}"
+            )
+
+            if context_after:
+                context_parts.append(
+                    f"Context after formula:\n{context_after}"
+                )
+
+            content = "\n\n".join(context_parts)
+
+            block_metadata = {
+                key: value
+                for key, value in block.items()
+                if key not in {"type", "content"}
+            }
+
+            self.chunks.append({
+                "content_type": "formula",
+                "content": content,
+                "metadata": {
+                    "source": self.source,
+                    "document": self.document_name,
+                    "page_start": page,
+                    "page_end": page,
+                    "pages": [page],
+                    "section_path": self.get_section_path(),
+                    "block_types": ["equation"],
+                    "image_source": image_source,
+                    "formula": formula,
+                    "context_before": context_before,
+                    "context_after": context_after,
+                    "block_metadata": block_metadata,
+                    "block_index": block_index,
+                    "formula_index": self.formula_index,
+                    "formula_metadata": build_formula_metadata(
+                        formula, context_before=context_before, context_after=context_after,
+                        section_path=self.get_section_path(),
+                    ),
+                    "token_count": self.count_tokens(content)
+                }
+            })
+
+            self.formula_index += 1
 
         # ----------------------------------------------
         # CHARTS
@@ -474,7 +578,8 @@ class ContentChunker:
                     block_type="chart",
                     image_source=image_source,
                     captions=captions,
-                    footnotes=footnotes
+                    footnotes=footnotes,
+                    block_index=block_index
                 )
 
         # ----------------------------------------------
@@ -498,7 +603,8 @@ class ContentChunker:
                     block_type="image",
                     image_source=image_source,
                     captions=captions,
-                    footnotes=footnotes
+                    footnotes=footnotes,
+                    block_index=block_index
                 )
 
     # --------------------------------------------------
@@ -513,7 +619,8 @@ class ContentChunker:
         block_type,
         image_source=None,
         captions=None,
-        footnotes=None
+        footnotes=None,
+        block_index=None
     ):
 
         self.chunks.append({
@@ -544,11 +651,53 @@ class ContentChunker:
 
                 "footnotes": footnotes or [],
 
+                "block_index": block_index,
+
                 "token_count": self.count_tokens(content)
 
             }
 
         })
+
+    # --------------------------------------------------
+    # FORMULA CONTEXT
+    # --------------------------------------------------
+
+    @staticmethod
+    def _block_text(block):
+
+        if not isinstance(block, dict):
+            return ""
+
+        block_type = block.get("type")
+
+        if block_type not in {
+            "text",
+            "page_footnote",
+            "doc_title",
+            "paragraph_title"
+        }:
+            return ""
+
+        content = block.get("content")
+
+        if not isinstance(content, str):
+            return ""
+
+        return content.strip()
+
+    def get_formula_context(self, previous_block, next_block):
+        """Return nearby textual context for the current equation block.
+
+        The context is intentionally limited to the nearest text-bearing
+        blocks on the same page. This keeps definitions and assumptions near
+        the formula without copying an entire page into every formula chunk.
+        """
+
+        return (
+            self._block_text(previous_block),
+            self._block_text(next_block)
+        )
 
     # --------------------------------------------------
     # DUPLICATE DETECTION
@@ -617,6 +766,7 @@ class ContentChunker:
 
         self.chunks = []
         self.duplicate_chunks = []
+        self.formula_index = 0
 
         self.current_section = []
 
@@ -637,23 +787,74 @@ class ContentChunker:
                 []
             )
 
-            for block in blocks:
+            for block_index, block in enumerate(blocks):
+
+                previous_block = (
+                    blocks[block_index - 1]
+                    if block_index > 0
+                    else None
+                )
+
+                next_block = (
+                    blocks[block_index + 1]
+                    if block_index + 1 < len(blocks)
+                    else None
+                )
+
+                context_before, context_after = (
+                    self.get_formula_context(
+                        previous_block,
+                        next_block
+                    )
+                    if block.get("type") == "equation"
+                    else ("", "")
+                )
 
                 self.add_structured_block(
                     block,
-                    page
+                    page,
+                    context_before=context_before,
+                    context_after=context_after,
+                    block_index=block_index
                 )
 
         self.flush_text()
 
         # FINALIZE CHUNKS
+        identity_occurrences = {}
+
         for index, chunk in enumerate(self.chunks):
+
+            metadata = chunk["metadata"]
+            metadata["content_type"] = chunk["content_type"]
+
+            identity_key = json.dumps(
+                {
+                    "document": self.document_name,
+                    "content_type": chunk["content_type"],
+                    "content": chunk["content"],
+                    "page_start": metadata.get("page_start"),
+                    "page_end": metadata.get("page_end"),
+                    "section_path": metadata.get("section_path", []),
+                    "formula": metadata.get("formula"),
+                    "image_source": metadata.get("image_source"),
+                    "block_index": metadata.get("block_index"),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":")
+            )
+            occurrence = identity_occurrences.get(identity_key, 0)
+            identity_occurrences[identity_key] = occurrence + 1
 
             chunk["chunk_id"] = self.generate_chunk_id(
                 index,
-                chunk["content"]
+                chunk["content"],
+                metadata=metadata,
+                occurrence=occurrence
             )
 
+            chunk["metadata"].pop("content_type", None)
             chunk["metadata"]["chunk_index"] = index
 
         # DETECT DUPLICATES WITHOUT DELETING THEM
@@ -716,7 +917,8 @@ class ContentChunker:
             "text",
             "table",
             "chart",
-            "image"
+            "image",
+            "formula"
         ):
 
             count = sum(

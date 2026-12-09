@@ -12,12 +12,31 @@ ENV_FILE = PROJECT_ROOT / ".env"
 load_dotenv(ENV_FILE)
 
 
-def create_llm_provider(provider_env="ANALYSIS_LLM_PROVIDER"):
+def choose_installed_model(installed_models, *, requires_vision=False):
+    """Choose only from an explicit local inventory; never invent/download a tag."""
+    names = []
+    for item in installed_models:
+        if isinstance(item, dict):
+            name = item.get("model") or item.get("name")
+            vision = item.get("vision", False)
+        else:
+            name, vision = str(item), False
+        if name and (not requires_vision or vision):
+            names.append(name)
+    return sorted(set(names))[0] if names else None
+
+
+def default_model_for_role(installed_models, role="analysis"):
+    """Return a measured local default, or None when no honest default exists."""
+    return choose_installed_model(installed_models, requires_vision=role == "analysis")
+
+
+def create_llm_provider(provider_env="ANALYSIS_LLM_PROVIDER", *, provider_name=None):
 
     provider_name = os.getenv(
         provider_env,
         "ollama"
-    ).strip().lower()
+    ).strip().lower() if provider_name is None else str(provider_name).strip().lower()
 
     if provider_env == "ANALYSIS_LLM_PROVIDER":
         prefix = "ANALYSIS"
@@ -53,8 +72,12 @@ def create_llm_provider(provider_env="ANALYSIS_LLM_PROVIDER"):
                 "Company LLM is only available for MCP."
             )
 
-        raise NotImplementedError(
-            "Company LLM provider has not been implemented yet."
+        from llm.company_provider import CompanyProvider
+
+        return CompanyProvider(
+            base_url=os.getenv("COMPANY_LLM_BASE_URL", ""),
+            model=os.getenv("COMPANY_LLM_MODEL", ""),
+            timeout=os.getenv("COMPANY_LLM_TIMEOUT", "60"),
         )
 
     raise ValueError(

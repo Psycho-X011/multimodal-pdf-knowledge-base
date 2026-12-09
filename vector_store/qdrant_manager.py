@@ -21,11 +21,37 @@ class QdrantManager:
         self.collection_name = collection_name
         self.vector_size = vector_size
 
-        self.client = QdrantClient(
-            path=str(self.storage_path)
-        )
+        self.client = None
+        try:
+            self.client = QdrantClient(
+                path=str(self.storage_path),
+                # Qdrant's local backend probes SQLite thread safety with a
+                # ``with sqlite3.connect(':memory:')`` block that does not
+                # close the connection on Python 3.13. The explicit flag
+                # avoids that leaking probe; lifecycle remains owned by
+                # ``close`` below.
+                force_disable_check_same_thread=True,
+            )
+            self._create_collection()
+        except BaseException:
+            # Local Qdrant owns a SQLite connection. Construction can fail
+            # while inspecting or creating the collection, including on
+            # cancellation, so close a partially-created client.
+            client = self.client
+            self.client = None
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+            raise
 
-        self._create_collection()
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+        return False
 
     # ==================================================
     # CREATE COLLECTION
@@ -339,6 +365,92 @@ class QdrantManager:
 
         return chunk_ids
 
+    def get_document_point_records(self, document_name):
+        """Return point IDs and chunk IDs for consistency verification."""
+
+        document_filter = self._document_filter(document_name)
+        records = []
+        offset = None
+
+        while True:
+            points, next_offset = self.client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=document_filter,
+                limit=256,
+                offset=offset,
+                with_payload=["chunk_id", "content_type", "metadata"],
+                with_vectors=False,
+            )
+            for point in points:
+                payload = point.payload or {}
+                records.append({
+                    "point_id": str(point.id),
+                    "chunk_id": payload.get("chunk_id"),
+                    "content_type": payload.get("content_type"),
+                })
+            if next_offset is None:
+                break
+            offset = next_offset
+
+        return records
+
+    def iter_payloads(self, limit=1000):
+        """Return a bounded local payload snapshot for lexical retrieval."""
+
+        payloads = []
+        offset = None
+        while len(payloads) < limit:
+            points, next_offset = self.client.scroll(
+                collection_name=self.collection_name,
+                limit=min(256, limit - len(payloads)),
+                offset=offset,
+                with_payload=True,
+                with_vectors=False,
+            )
+            payloads.extend(point.payload or {} for point in points)
+            if next_offset is None:
+                break
+            offset = next_offset
+        return payloads
+
+    def list_document_names(self):
+        """List document identifiers present in the collection."""
+
+        names = set()
+        offset = None
+        while True:
+            points, next_offset = self.client.scroll(
+                collection_name=self.collection_name,
+                limit=256,
+                offset=offset,
+                with_payload=["metadata"],
+                with_vectors=False,
+            )
+            for point in points:
+                metadata = (point.payload or {}).get("metadata") or {}
+                if metadata.get("document"):
+                    names.add(metadata["document"])
+            if next_offset is None:
+                break
+            offset = next_offset
+        return sorted(names)
+
+    def verify_document_index(self, document_name, expected_chunk_ids):
+        """Return a non-destructive consistency report for one document."""
+
+        expected = set(expected_chunk_ids)
+        actual = self.get_document_chunk_ids(document_name)
+        duplicates = len(self.get_document_point_records(document_name)) - len(actual)
+        return {
+            "document": document_name,
+            "expected_count": len(expected),
+            "actual_count": len(actual),
+            "missing_chunk_ids": sorted(expected - actual),
+            "stale_chunk_ids": sorted(actual - expected),
+            "duplicate_chunk_count": max(duplicates, 0),
+            "consistent": expected == actual and duplicates == 0,
+        }
+
     # ==================================================
     # CHECK DOCUMENT INDEX
     # ==================================================
@@ -521,8 +633,18 @@ class QdrantManager:
     # ==================================================
 
     def close(self):
+        client = self.client
+        self.client = None
+        if client is not None:
+            try:
+                client.close()
+            finally:
+                self.client = None
 
-        if self.client is not None:
-
-            self.client.close()
-            self.client = None
+    def __del__(self):
+        # Best-effort safety net for callers that do not use the context
+        # manager. Explicit close remains the preferred lifecycle boundary.
+        try:
+            self.close()
+        except Exception:
+            pass
